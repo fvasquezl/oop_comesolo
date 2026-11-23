@@ -114,11 +114,12 @@ class BoardN:
 class RulesN:
     def __init__(self, geometry: TriangleGeometry) -> None:
         self.geometry: TriangleGeometry = geometry
-        self.rules: dict[int, list[tuple[int, int]]] = self._build_rules()
+        self.rules: dict[int, tuple[tuple[int, int], ...]] = self._build_rules()
 
-    def _build_rules(self) -> dict[int, list[tuple[int, int]]]:
+    def _build_rules(self) -> dict[int, tuple[tuple[int, int], ...]]:
         """Convierte cada linea de subtriangulo en 2 saltos, agrupados por origen"""
 
+        # {0: [(1, 3), (2, 5)], ...} Lista
         rules: dict[int, list[tuple[int, int]]] = {}
         triangles: list[tuple[int, int, int]] = self.geometry.get_subtriangles()
 
@@ -126,11 +127,13 @@ class RulesN:
             origen, medio, destino = triangle
             rules.setdefault(origen, []).append((medio, destino))
             rules.setdefault(destino, []).append((medio, origen))
-        return rules
 
-    def moves_from(self, origen: int) -> list[tuple[int, int]]:
+        # {0: ((1, 3), (2, 5)), ...} Tupla
+        return {k: tuple(v) for k, v in rules.items()}
+
+    def moves_from(self, origen: int) -> tuple[tuple[int, int], ...]:
         """Saltos (medio,destino) posibles desde el origen"""
-        return self.rules.get(origen, [])
+        return self.rules.get(origen, ())
 
 
 """
