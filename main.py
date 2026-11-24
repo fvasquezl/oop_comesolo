@@ -1,4 +1,5 @@
 from itertools import groupby
+from readline import append_history_file
 
 #     0 1 2 3 4
 #   + ---------
@@ -134,6 +135,19 @@ class RulesN:
     def moves_from(self, origen: int) -> tuple[tuple[int, int], ...]:
         """Saltos (medio,destino) posibles desde el origen"""
         return self.rules.get(origen, ())
+
+    def valid_moves(self, pegs: int) -> list[tuple[int, int, int]]:
+        """Saltos (origen, medio, destino) legales en el estado pegs"""
+        saltos: tuple[tuple[int, int], ...] = ()
+        res: list[tuple[int, int, int]] = []
+        for origen in range(self.geometry.total_cells):
+            if pegs & (1 << origen):
+                saltos = self.moves_from(origen)
+                for medio, destino in saltos:
+                    if pegs & (1 << medio) and not (pegs & (1 << destino)):
+                        res.append((origen, medio, destino))
+
+        return res
 
 
 """
@@ -343,6 +357,11 @@ class Comesolo:
 """
 
 
+class Solver:
+    def __init__(self, rules: RulesN):
+        self.rules: RulesN = rules
+
+
 class Game:
     def __init__(self, board: BoardN) -> None:
         self.board: BoardN = board
@@ -373,6 +392,10 @@ if __name__ == "__main__":
     rows = 4
     t = TriangleGeometry(rows=rows)
     b = BoardN(geometry=t)
-    game = Game(b)
+    r = RulesN(t)
+    b.remove(0)  # quitas la punta, como haría el jugador
+    print(r.valid_moves(b.pegs))  # → debería dar [(3, 1, 0), (5, 2, 0)]
 
-    game.run()
+    # game = Game(b)
+
+    # game.run()
