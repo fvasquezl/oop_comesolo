@@ -14,9 +14,9 @@ This project also doubles as an OOP study exercise: `main.py` is mid-refactor, m
 python main.py
 ```
 
-`main.py` runs the **new implementation** (see Architecture below). `__main__` is currently a solver smoke test: it builds `TriangleGeometry(rows=4)`, `BoardN`, `RulesN` and `BFSSolver`, removes peg 0, calls `solve(b.pegs)`, replays the returned jumps on the board and prints it. Expected once the solver works: `13`, a board with one peg, and `1`. `Game(b).run()` (interactive: print board, ask for a 1-indexed position, remove it, print again) is commented out at the bottom.
+`main.py` runs the **new implementation** (see Architecture below). `__main__` is currently a solver smoke test: it builds `TriangleGeometry(rows=4)`, `BoardN`, `RulesN` and `BFSSolver`, removes peg 0, calls `solve(b.pegs)`, prints `No hay solucion` if it returns `None`, otherwise replays the returned jumps on the board and prints it. Output: `13`, a board with one peg (at cell 12), and `1`. `Game(b).run()` (interactive: print board, ask for a 1-indexed position, remove it, print again) is commented out at the bottom.
 
-**Current state: the run fails.** `BFSSolver.solve()` is a work in progress being written by the user (see "In progress" below).
+**Current state:** the solver works, and basedpyright reports 0 errors, 0 warnings.
 
 There are no runtime dependencies (stdlib only: `itertools`, `collections`) and no test suite, so no venv is needed. Type checking uses the Mason-installed basedpyright that Neovim also uses: `~/.local/share/nvim/mason/bin/basedpyright main.py`. (No `.venv` exists on this machine.) To check behavior, run `main.py` or import the classes from a `python -c` / REPL session.
 
@@ -28,6 +28,7 @@ Only legacy `BFSSolver.solve()` is kept, as the template for the new solver. The
 
 ### New implementation
 
+- **`type Salto = tuple[int, int, int]`** (module-level PEP 695 alias, `(origen, medio, destino)`). It must stay at module scope: basedpyright rejects a `type` statement inside a function. Used by `aplicar_salto`, `BoardN.apply_move` and `BFSSolver.solve`; `valid_moves` still spells out `tuple[int, int, int]`.
 - **`aplicar_salto(pegs, salto) -> int`** (module-level pure function): returns the state after the jump `(origen, medio, destino)` (clear origen and medio, set destino). It never mutates anything, because `int` is immutable. It is the **only** place with jump bit logic. It is deliberately a free function, not a method, because it uses no object state.
 - **TriangleGeometry**: pure triangle geometry, independent of any board/game state.
   - Given `rows`, computes `total_cells` and `subtriangles_no`.
@@ -45,9 +46,9 @@ Only legacy `BFSSolver.solve()` is kept, as the template for the new solver. The
   - 36 jumps for 15 cells, identical to the legacy `Rules(5)`.
   - `moves_from(origen)` returns that tuple, or `()` when the origin has no jumps.
   - `valid_moves(pegs) -> list[tuple[int, int, int]]` returns the legal `(origen, medio, destino)` jumps: origin and middle occupied, destination empty. It is verified: with peg 0 removed it gives `[(3, 1, 0), (5, 2, 0)]`, and on a full board it gives `[]`.
-- **BFSSolver** (in progress): receives only `RulesN`. It works on plain `int` states (immutable and hashable), not on a `BoardN`. Its only job is searching: legality comes from `rules.valid_moves` and the next state from `aplicar_salto`.
-  - Target shape of `solve(pegs) -> list[salto] | None`: a queue of `(estado, camino)` pairs, `visited = {pegs}`, and `estado.bit_count() == 1` as the goal (return `camino`). For each `salto` in `valid_moves(estado)`, compute `nuevo = aplicar_salto(estado, salto)`; if it is unseen, add it to `visited` and enqueue `(nuevo, camino + [salto])`. Return `None` when the queue empties.
-  - A correct BFS explores about 3000 states for the "peg 0 removed" board and returns 13 jumps.
+- **BFSSolver**: receives only `RulesN`. It works on plain `int` states (immutable and hashable), not on a `BoardN`. Its only job is searching: legality comes from `rules.valid_moves` and the next state from `aplicar_salto`.
+  - `solve(pegs) -> list[Salto] | None`: a `queue: deque[tuple[int, list[Salto]]]` of `(estado, camino)` pairs, `visited = {pegs}`, and `estado.bit_count() == 1` as the goal (returns `camino`). For each `salto` in `valid_moves(estado)`, it computes `nuevo = aplicar_salto(estado, salto)`; if unseen, it adds it to `visited` and enqueues `(nuevo, camino + [salto])`. `camino + [salto]` builds a new list on purpose, because sibling states share the parent's `camino`, so `.append` would mix their paths. It returns `None` when the queue empties. It doesn't print anything: the caller reports "no solution".
+  - It explores about 3000 states for the "peg 0 removed" board and returns 13 jumps.
   - Every jump removes exactly one peg, so every solution from 14 pegs has exactly 13 jumps. BFS's "shortest path" therefore gains nothing here, and DFS/backtracking would likely be faster (a later comparison).
 - **Game**: user interaction. Receives a `BoardN`. `ask_initial_position()` asks for a 1-indexed position, validates it (print + `continue`; return inside `try`) and returns it 0-indexed. `run()` prints the board, removes that peg, and prints it again. It does not receive the solver yet.
 
@@ -60,16 +61,9 @@ Design intent:
 
 ### In progress / next steps
 
-1. Finish `BFSSolver.solve()`. As of the last commit it still has these issues:
-   - the `for` must iterate `for salto in self.rules.valid_moves(estado)` (one name, since `valid_moves` yields 3-tuples), so that `salto` is defined;
-   - the goal branch must `return camino`, not a bare `return`;
-   - enqueue `(nuevo, camino + [salto])`, not `path[...]` (`path` is a stray `from os import path`);
-   - replace the trailing `queue.count()` / `print` with `return None`;
-   - annotate `queue: deque[tuple[int, list[tuple[int, int, int]]]]`;
-   - remove the stray imports (`count` from itertools, `from os import path`).
-2. `__main__`: check `if solucion is None` before `len()` / iterating.
-3. Wire the solver into `Game` (inject it via the constructor), replay the solution step by step, and print each board.
-4. Optionally rename `BFSSolver` → `Solver`, and compare against a DFS/backtracking solver.
+1. Wire the solver into `Game` (inject it via the constructor), replay the solution step by step, and print each board.
+2. Try other starting holes from `Game` and see which ones return `None`.
+3. Optionally rename `BFSSolver` → `Solver`, use `Salto` in `valid_moves` too, and compare against a DFS/backtracking solver.
 
 ## Board Indexing
 

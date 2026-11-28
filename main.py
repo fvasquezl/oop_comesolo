@@ -1,6 +1,5 @@
 from collections import deque
-from itertools import count, groupby
-from os import path
+from itertools import groupby
 
 #     0 1 2 3 4
 #   + ---------
@@ -11,7 +10,10 @@ from os import path
 # 4 | 0 1 2 3 4
 
 
-def aplicar_salto(pegs: int, salto: tuple[int, int, int]) -> int:
+type Salto = tuple[int, int, int]
+
+
+def aplicar_salto(pegs: int, salto: Salto) -> int:
     """Devuelve el estado tras aplicar salto. No modifica nada: pegs es un int."""
 
     origen, medio, destino = salto
@@ -103,7 +105,7 @@ class BoardN:
             1 << pos
         )  # apaga el bit en el indce de la posicion (pos)
 
-    def apply_move(self, salto: tuple[int, int, int]):
+    def apply_move(self, salto: Salto):
         """Aplica salto:origen y medio quedan vacios, destino se llena"""
 
         self.pegs = aplicar_salto(self.pegs, salto)
@@ -202,25 +204,24 @@ class BFSSolver:
     def __init__(self, rules: RulesN):
         self.rules: RulesN = rules
 
-    def solve(self, pegs: int) -> list[tuple[int, int, int]] | None:
+    def solve(self, pegs: int) -> list[Salto] | None:
         """Busca una secuencia de saltos que deje 1 ficha. None si no existe."""
 
         visited = {pegs}
-        queue = deque([(pegs, [])])
+        queue: deque[tuple[int, list[Salto]]] = deque([(pegs, [])])
 
         while queue:
             estado, camino = queue.popleft()
             if estado.bit_count() == 1:
-                return
+                return camino
 
-            for origen, borrar, destino in self.rules.valid_moves(estado):
-                nuevo = aplicar_salto(estado, salto=salto)
+            for salto in self.rules.valid_moves(estado):
+                nuevo = aplicar_salto(estado, salto)
                 if nuevo not in visited:
                     visited.add(nuevo)
-                    queue.append((nuevo, path[origen, borrar, destino]))
+                    queue.append((nuevo, camino + [salto]))
 
-        if queue.count() == 0:
-            print("No hay solucion")
+        return None
 
 
 class Game:
@@ -257,9 +258,12 @@ if __name__ == "__main__":
     s = BFSSolver(r)
     b.remove(0)
     solucion = s.solve(b.pegs)
-    print(len(solucion))  # debe dar 13
-    for salto in solucion:  # reproducirla en el tablero
-        b.apply_move(salto)
+    if solucion is None:
+        print("No hay solucion")
+    else:
+        print(len(solucion))  # debe dar 13
+        for salto in solucion:  # reproducirla en el tablero
+            b.apply_move(salto)
     b.print_board()  # debe quedar una sola ficha
     print(b.count())  # 1
     # game = Game(b)
