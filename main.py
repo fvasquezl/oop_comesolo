@@ -1,5 +1,6 @@
-from itertools import groupby
-
+from collections import deque
+from itertools import count, groupby
+from os import path
 
 #     0 1 2 3 4
 #   + ---------
@@ -197,9 +198,29 @@ class BFSSolver:
 """
 
 
-class Solver:
+class BFSSolver:
     def __init__(self, rules: RulesN):
         self.rules: RulesN = rules
+
+    def solve(self, pegs: int) -> list[tuple[int, int, int]] | None:
+        """Busca una secuencia de saltos que deje 1 ficha. None si no existe."""
+
+        visited = {pegs}
+        queue = deque([(pegs, [])])
+
+        while queue:
+            estado, camino = queue.popleft()
+            if estado.bit_count() == 1:
+                return
+
+            for origen, borrar, destino in self.rules.valid_moves(estado):
+                nuevo = aplicar_salto(estado, salto=salto)
+                if nuevo not in visited:
+                    visited.add(nuevo)
+                    queue.append((nuevo, path[origen, borrar, destino]))
+
+        if queue.count() == 0:
+            print("No hay solucion")
 
 
 class Game:
@@ -233,15 +254,14 @@ if __name__ == "__main__":
     t = TriangleGeometry(rows=rows)
     b = BoardN(geometry=t)
     r = RulesN(t)
-    b.remove(0)  # quitas la punta, como haría el jugador
-    pegs = b.pegs
-    nuevo = aplicar_salto(pegs, (3, 1, 0))
-    print(bin(pegs))  # 0b111111111111110  → original intacto
-    print(bin(nuevo))  # 0b111111111110101  → 0 lleno, 1 y 3 vacíos
-
-    b.apply_move((3, 1, 0))  # o b.apply_move(3, 1, 0), según lo que decidas
-    b.print_board()
-
+    s = BFSSolver(r)
+    b.remove(0)
+    solucion = s.solve(b.pegs)
+    print(len(solucion))  # debe dar 13
+    for salto in solucion:  # reproducirla en el tablero
+        b.apply_move(salto)
+    b.print_board()  # debe quedar una sola ficha
+    print(b.count())  # 1
     # game = Game(b)
 
     # game.run()
