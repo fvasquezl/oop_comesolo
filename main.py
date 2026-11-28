@@ -1,4 +1,5 @@
 from collections import deque
+from collections.abc import Generator
 from itertools import groupby
 
 #     0 1 2 3 4
@@ -101,9 +102,7 @@ class BoardN:
 
     def remove(self, pos: int):
         """Apaga el bit pos"""
-        self.pegs = self.pegs & ~(
-            1 << pos
-        )  # apaga el bit en el indce de la posicion (pos)
+        self.pegs = self.pegs & ~(1 << pos)  # apaga el bit en (pos)
 
     def apply_move(self, salto: Salto):
         """Aplica salto:origen y medio quedan vacios, destino se llena"""
@@ -116,12 +115,13 @@ class BoardN:
 
     def print_board(self):
         """Construye las coordenadas como variable LOCAL y las imprimes con groupby."""
-        celdas = (
+        celdas: Generator[tuple[int, int, int], None, None] = (
             (*self.geometry.index_to_coord(pos=pos), pos)
             for pos in range(self.geometry.total_cells)
         )
+        print()
         for fila, grupo in groupby(celdas, key=lambda c: c[0]):
-            fila_str = [
+            fila_str: list[str] = [
                 "1" if self.has_peg(pos) else "\033[33m0\033[0m"
                 for (_, _, pos) in grupo
             ]
@@ -152,52 +152,18 @@ class RulesN:
         """Saltos (medio,destino) posibles desde el origen"""
         return self.rules.get(origen, ())
 
-    def valid_moves(self, pegs: int) -> list[tuple[int, int, int]]:
+    def valid_moves(self, pegs: int) -> list[Salto]:
         """Saltos (origen, medio, destino) legales en el estado pegs"""
 
-        saltos: tuple[tuple[int, int], ...] = ()
-        res: list[tuple[int, int, int]] = []
+        res: list[Salto] = []
 
         for origen in range(self.geometry.total_cells):
             if pegs & (1 << origen):
-                saltos = self.moves_from(origen)
-                for medio, destino in saltos:
+                for medio, destino in self.moves_from(origen):
                     if pegs & (1 << medio) and not (pegs & (1 << destino)):
                         res.append((origen, medio, destino))
 
         return res
-
-
-"""
-class BFSSolver:
-    #Resuelve usando BFS + Bitmask. Encuentra TODAS las soluciones.
-
-    def __init__(self, board: Board, rules: dict):
-        self.board = board
-        self.rules = rules
-
-    def solve(self) -> list:
-        initial_state = self._board_to_bitmask()
-        queue = deque([(initial_state, [])])
-        visited = {initial_state}
-        all_solutions = []
-
-        while queue:
-            current_state, path = queue.popleft()
-
-            if self._count_pegs_bitmask(current_state) == 1:
-                all_solutions.append(path)
-                continue
-
-            for new_state, origin, delete, dest in self._get_valid_moves_bitmask(
-                current_state
-            ):
-                if new_state not in visited:
-                    visited.add(new_state)
-                    queue.append((new_state, path + [(origin, delete, dest)]))
-
-        return all_solutions if all_solutions else None
-"""
 
 
 class BFSSolver:
@@ -207,7 +173,7 @@ class BFSSolver:
     def solve(self, pegs: int) -> list[Salto] | None:
         """Busca una secuencia de saltos que deje 1 ficha. None si no existe."""
 
-        visited = {pegs}
+        visited: set[int] = {pegs}
         queue: deque[tuple[int, list[Salto]]] = deque([(pegs, [])])
 
         while queue:
@@ -215,8 +181,8 @@ class BFSSolver:
             if estado.bit_count() == 1:
                 return camino
 
-            for salto in self.rules.valid_moves(estado):
-                nuevo = aplicar_salto(estado, salto)
+            for salto in self.rules.valid_moves(pegs=estado):
+                nuevo = aplicar_salto(pegs=estado, salto=salto)
                 if nuevo not in visited:
                     visited.add(nuevo)
                     queue.append((nuevo, camino + [salto]))
@@ -225,47 +191,68 @@ class BFSSolver:
 
 
 class Game:
-    def __init__(self, board: BoardN) -> None:
+    def __init__(self, board: BoardN, solver: BFSSolver) -> None:
         self.board: BoardN = board
+        self.solver: BFSSolver = solver
 
-    def ask_initial_position(self) -> int:
-        """Pide al usuario una posicion 1-based, la  valida y la devuelve 0-based."""
-        max_pos = self.board.geometry.total_cells
+    def ask_initial_position(self) -> int | None:
+        """Pide al usuario una posicion 1-based, la valida y la devuelve 0-based."""
+        max_pos: int = self.board.geometry.total_cells
 
         while True:
             try:
-                init_pos = int(input(f"Posicion a eliminar[1-{max_pos}]:"))
+                init_pos: int = int(
+                    input(f"Posicion a eliminar[1-{max_pos}], [0]Salir: ")
+                )
+                if init_pos == 0:
+                    return None
+
                 if not (1 <= init_pos <= max_pos):
                     print(f"Solo valores entre 1 y {max_pos} son permitidos.")
                     continue
                 return init_pos - 1
             except ValueError:
                 print("Entrada invalida. Por favor ingrese numeros validos.")
+            except (EOFError, KeyboardInterrupt):
+                return None
 
     def run(self) -> None:
-        """Orquesta la partida: muestra, pide, quita la ficha muestra."""
+        """Orquesta la partida: muestra, pide, quita la ficha."""
         self.board.print_board()
-        pos = self.ask_initial_position()
+        pos: int | None = self.ask_initial_position()
+
+        if pos is None:
+            print("Hasta Luego")
+            return
+
         self.board.remove(pos)
+
+        print(f"\nEliminamos la posicion {pos + 1}")
         self.board.print_board()
+
+        saltos: list[Salto] | None = self.solver.solve(self.board.pegs)
+        if saltos is None:
+            print("\nNo se encontro una solucion")
+            return
+
+        for paso, salto in enumerate(saltos, start=1):
+            self.board.apply_move(salto)
+            origen, medio, destino = salto
+            print(
+                f"\n\nPaso {paso}: {origen + 1} salta sobre {medio + 1} y cae en {destino + 1}"
+            )
+            self.board.print_board()
+
+        print(f"Quedan {self.board.count()} ficha(s)")
 
 
 if __name__ == "__main__":
     rows = 4
-    t = TriangleGeometry(rows=rows)
-    b = BoardN(geometry=t)
-    r = RulesN(t)
-    s = BFSSolver(r)
-    b.remove(0)
-    solucion = s.solve(b.pegs)
-    if solucion is None:
-        print("No hay solucion")
-    else:
-        print(len(solucion))  # debe dar 13
-        for salto in solucion:  # reproducirla en el tablero
-            b.apply_move(salto)
-    b.print_board()  # debe quedar una sola ficha
-    print(b.count())  # 1
-    # game = Game(b)
+    t: TriangleGeometry = TriangleGeometry(rows=rows)
+    b: BoardN = BoardN(geometry=t)
+    r: RulesN = RulesN(geometry=t)
+    s: BFSSolver = BFSSolver(rules=r)
 
-    # game.run()
+    game: Game = Game(board=b, solver=s)
+
+    game.run()
