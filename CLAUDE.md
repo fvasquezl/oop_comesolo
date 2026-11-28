@@ -67,10 +67,24 @@ Design intent:
 - Shared calculations live in one place (index↔coordinate conversion in `TriangleGeometry`, jump bits in `aplicar_salto`).
 - `__main__` is the composition root: every object is built there and injected.
 
-### Next steps (optional)
+### Next steps (agreed plan, the user writes the code)
 
-1. Rename `BFSSolver` → `Solver`, and compare it against a DFS/backtracking solver (all solutions have 13 jumps, so BFS gains nothing).
-2. Let the user play moves manually, using `valid_moves` to validate them.
+1. **DFS/backtracking solver** (stack version: same `solve()` with `pop()` instead of `popleft()`; then a recursive version). Compare with BFS by states explored and `time.perf_counter()`.
+2. **`Solver` contract** (`typing.Protocol` or `abc.ABC`) with `solve(pegs) -> list[Salto] | None`; `Game` takes `solver: Solver`, and `__main__` picks which one to inject (polymorphism). This is what "rename `BFSSolver` → `Solver`" meant.
+3. **Different solutions per game:** the user wants to play the same starting hole several times and see different solutions.
+   - First, a DFS that shuffles `valid_moves` with an injected `random.Random`, so a seed makes runs reproducible.
+   - Then add "jugar otra vez" in `Game`. `BoardN` has no reset method yet; deciding where that responsibility lives is part of the exercise.
+   - Later, a generator (`yield`) that enumerates all solutions. It must drop `visited`, which is why the current solver only ever finds one solution; it can memoize dead states instead.
+4. Then: greedy best-first with a solvability heuristic, MCTS/random-playout stats, tabular Q-learning, and DQN last. See the corrected algorithm notes in `Readme.md`.
+
+Measured facts (15 cells, scratch scripts, not in `main.py`):
+- Distinct solutions per starting hole (1-based):
+  - 29 760 from 1, 11 and 15;
+  - 85 258 from 4, 6 and 13;
+  - 1 550 from 5, 8 and 9;
+  - 14 880 from the rest.
+- From hole 1 the last peg can end on cells 1, 7, 10 or 13.
+- BFS explores 1651–4233 states (~184 ms for all 15 holes); a stack DFS explores 19–816 (~19 ms).
 
 ## Board Indexing
 
@@ -90,7 +104,9 @@ Spanish learning/porting guide: game rules, cell numbering formulas, bitmask ope
 
 ## Readme.md
 
-`Readme.md` holds scratch notes in Spanish, not user docs: the hand derivation of the sub-triangle formula (`P1=P0+i`, `P2=P1+1`, `P3=P1+i+1`, `P4=P2+i+1`, `P5=P4+1`) and a list of candidate solver approaches for later (backtracking, Q-learning, DQN, MCTS, A*).
+`Readme.md` holds the user's scratch notes in Spanish, not user docs.
+- The top part is the hand derivation of the sub-triangle formula (`P1=P0+i`, `P2=P1+1`, `P3=P1+i+1`, `P4=P2+i+1`, `P5=P4+1`); leave it as is.
+- Below it is an "Algoritmos posibles" section, corrected with measured data on 2026-11-27. It notes that A* with "pegs left" as the heuristic is useless here, because every solution has 13 jumps, and that a solvability heuristic, i.e. greedy best-first, is what works. It ends with the recommended order.
 
 ## Language
 
