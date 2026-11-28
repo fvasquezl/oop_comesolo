@@ -17,12 +17,12 @@ python main.py
 `main.py` runs an interactive game. `__main__` is the composition root: it builds `TriangleGeometry(rows=4)`, `BoardN`, `RulesN` and `BFSSolver`, injects them into `Game(board, solver)` and calls `run()`.
 
 `run()` behaves like this:
-- It prints the full board and asks for a position in `[1-15]`; `0` exits with `Hasta Luego`.
+- It prints the full board and asks for a position in `[1-15]`. `0`, Ctrl+D and Ctrl+C exit with `Hasta Luego`.
 - After the user picks a position, it prints `Eliminamos la posicion N` and the board with that hole.
-- It solves the puzzle and replays it: for each step it prints `Paso n: A salta sobre B y cae en C` (1-based) and then the board after that jump.
+- It solves the puzzle and replays it: for each step it prints `Paso n: A salta sobre B y cae en C` (1-based) and then the board after that jump. It ends with `Quedan N ficha(s)`.
 - If `solve` returns `None`, it prints `No se encontro una solucion`. On the 15-cell board this never happens: every one of the 15 starting holes has a 13-jump solution (verified).
 
-**Current state:** everything works, basedpyright reports 0 errors and 0 warnings, and `ruff check` passes. The only crash left is Ctrl+D/Ctrl+C at the prompt (uncaught `EOFError`/`KeyboardInterrupt`).
+**Current state:** everything works, basedpyright reports 0 errors and 0 warnings, and `ruff check` passes.
 
 There are no runtime dependencies (stdlib only: `itertools`, `collections`) and no test suite, so no venv is needed (no `.venv` exists on this machine). Type checking and linting use the Mason-installed tools that Neovim also uses:
 - `~/.local/share/nvim/mason/bin/basedpyright main.py`
@@ -57,7 +57,7 @@ To check behavior without typing, pipe input: `printf '0\n' | python main.py` (e
   - It explores about 3000 states for the "peg 0 removed" board and returns 13 jumps.
   - Every jump removes exactly one peg, so every solution from 14 pegs has exactly 13 jumps. BFS's "shortest path" therefore gains nothing here, and DFS/backtracking would likely be faster (a later comparison).
 - **Game**: user interaction. Receives a `BoardN` and a `BFSSolver` (both injected).
-  - `ask_initial_position() -> int | None` returns the position 0-indexed, or `None` when the user types `0` to exit. The `0` check comes before the range check. Invalid input is reported with print + `continue`, and the method returns inside `try`.
+  - `ask_initial_position() -> int | None` returns the position 0-indexed, or `None` when the user types `0` to exit. The `0` check comes before the range check. `EOFError`/`KeyboardInterrupt` also return `None`. Invalid input is reported with print + `continue`, and the method returns inside `try`.
   - `run()` uses early returns (`if pos is None: return`, `if saltos is None: return`), so the type is narrowed and the replay loop isn't nested. It numbers steps with `enumerate(saltos, start=1)`, and adds 1 to every index it shows.
 
 **`rows` semantics:** `TriangleGeometry(rows=4)` takes the **0-indexed last row** (4 → rows 0..4 → 15 cells, `total_cells = (rows+1)(rows+2)/2`).
@@ -69,10 +69,8 @@ Design intent:
 
 ### Next steps (optional)
 
-1. Catch `EOFError`/`KeyboardInterrupt` in `ask_initial_position` and treat them as exit (`return None`).
-2. Small UX: print `Quedan {count()} ficha(s)` at the end of `run()`; `"Hasta Luego "` has a trailing space and a capital L.
-3. Rename `BFSSolver` → `Solver`, and compare it against a DFS/backtracking solver (all solutions have 13 jumps, so BFS gains nothing).
-4. Let the user play moves manually, using `valid_moves` to validate them.
+1. Rename `BFSSolver` → `Solver`, and compare it against a DFS/backtracking solver (all solutions have 13 jumps, so BFS gains nothing).
+2. Let the user play moves manually, using `valid_moves` to validate them.
 
 ## Board Indexing
 
@@ -85,6 +83,10 @@ The triangular board is stored/numbered as a flat list with positions:
 10  11  12  13  14
 ```
 `TriangleGeometry.index_to_coord`/`coord_to_index` use this numbering, and bit `n` of `pegs` is cell `n`.
+
+## DOCUMENTACION.md
+
+Spanish learning/porting guide: game rules, cell numbering formulas, bitmask operations, architecture diagram, sub-triangle jump generation, BFS pseudocode, a Python→other-language equivalence table, and practice ideas. `main.py` also has a module docstring and detailed Spanish docstrings/comments on every class and method. Keep both in sync when the code changes.
 
 ## Readme.md
 
