@@ -17,10 +17,11 @@ Desde cualquiera de los 15 huecos iniciales existe solución, y siempre tiene 13
 python main.py
 ```
 
-1. Se muestra el tablero lleno y se pide una posición del 1 al 15 (`0` sale).
-2. Se quita esa ficha.
-3. El solver busca una solución.
-4. Se muestra cada paso (`Paso n: A salta sobre B y cae en C`) con el tablero resultante.
+1. Se elige el algoritmo: `1` = BFS, `2` = DFS (cualquier otra entrada usa DFS).
+2. Se muestra el tablero lleno y se pide una posición del 1 al 15 (`0` sale).
+3. Se quita esa ficha.
+4. El solver elegido busca una solución.
+5. Se muestra cada paso (`Paso n: A salta sobre B y cae en C`) con el tablero resultante.
 
 ## 3. Numeración de las celdas
 
@@ -77,13 +78,14 @@ Cada pieza tiene una sola responsabilidad y recibe sus dependencias por el const
          (estado + dibujo)  (saltos posibles/legales)
                   │               │
                   │               ▼
-                  │           BFSSolver
+                  │      Solver (contrato)
+                  │    BFSSolver / DFSSolver
                   │       (búsqueda de solución)
                   ▼               ▼
                        Game
              (pide datos, muestra pasos)
 
-  aplicar_salto(pegs, salto): función pura usada por BoardN y BFSSolver
+  aplicar_salto(pegs, salto): función pura usada por BoardN y los solvers
 ```
 
 | Pieza | Responsabilidad | Depende de | No hace |
@@ -93,9 +95,10 @@ Cada pieza tiene una sola responsabilidad y recibe sus dependencias por el const
 | `TriangleGeometry` | tamaño, conversiones, líneas de salto | — | saber dónde hay fichas |
 | `BoardN` | guarda el estado de la partida y lo dibuja | geometría | reglas, `input()` |
 | `RulesN` | saltos posibles y legales | geometría | guardar estado |
-| `BFSSolver` | busca una solución | reglas | imprimir, tocar el tablero |
-| `Game` | interacción con el usuario | tablero, solver | lógica del juego |
-| `__main__` | crea y conecta todo | todo | — |
+| `Solver` | contrato (`Protocol`): "tiene `solve(pegs)`" | — | nada: no tiene código |
+| `BFSSolver` / `DFSSolver` | buscan una solución | reglas | imprimir, tocar el tablero |
+| `Game` | interacción con el usuario | tablero, `Solver` (no sabe cuál) | lógica del juego |
+| `__main__` | elige el solver, crea y conecta todo | todo | — |
 
 ## 6. Cómo se generan los saltos
 
@@ -117,7 +120,9 @@ Con 15 celdas hay 6 vértices, que dan 18 líneas. Cada línea `(a, m, b)` permi
 
 Se guardan como `{origen: ((medio, destino), ...)}`. Un salto es **legal** si origen y medio tienen ficha y destino está vacío.
 
-## 7. El solver (BFS)
+## 7. Los solvers (BFS y DFS)
+
+### BFS: por niveles, con una cola
 
 ```
 solve(inicio):
@@ -136,7 +141,22 @@ solve(inicio):
 
 - Desde el hueco 0 explora unos 3000 estados.
 - `camino + [salto]` crea una lista nueva. Los estados hermanos comparten el `camino` del padre, así que modificarlo en el lugar mezclaría sus saltos.
-- Como toda solución tiene 13 saltos, BFS no gana nada por buscar el camino más corto. Una búsqueda en profundidad (DFS/backtracking) es una alternativa natural.
+- Como toda solución tiene 13 saltos, BFS no gana nada por buscar el camino más corto.
+
+### DFS: por ramas, con una pila
+
+Es **el mismo pseudocódigo** cambiando una sola línea: en lugar de "sacar el primero de la cola" (FIFO, `popleft()`), se saca **el último que se agregó** (LIFO, `pop()`). Así siempre se continúa desde el estado más profundo, y si una rama no tiene salida se retrocede a la última opción pendiente.
+
+| | Estructura | Se saca | Explora | 15 huecos iniciales |
+|---|---|---|---|---|
+| BFS | cola (FIFO) | el más antiguo | por niveles (1 salto, 2 saltos…) | ~140 ms |
+| DFS | pila (LIFO) | el más reciente | una rama hasta el fondo | ~19 ms |
+
+Los dos encuentran una solución de 13 saltos para los 15 huecos, pero normalmente **distinta**.
+
+### Elegir uno u otro: `Solver` (Protocol)
+
+`Game` no recibe un `BFSSolver` ni un `DFSSolver`, sino un `Solver`: un `typing.Protocol` que solo dice "tiene `solve(pegs) -> list[Salto] | None`". Cualquier clase con ese método cumple el contrato sin heredar de él (tipado estructural). `__main__` declara `s: Solver` sin valor, pregunta el algoritmo y con `match` asigna uno u otro. `Game` llama `self.solver.solve(...)` sin saber cuál es (polimorfismo).
 
 ## 8. Guía para portar
 
@@ -146,7 +166,9 @@ solve(inicio):
 | `int.bit_count()` | contar bits en 1 | `__builtin_popcount` (C), `std::popcount` (C++20), `Long.bitCount` (Java), `.count_ones()` (Rust) |
 | `type Salto = tuple[int, int, int]` | alias de tipo | `struct`/`record`/`data class` con 3 enteros, o arreglo de 3 |
 | `dict[int, tuple[...]]` | diccionario origen → saltos | `HashMap`/`std::unordered_map`/`Map`, o un arreglo de listas indexado por celda |
-| `deque` | cola FIFO | `std::deque`/`std::queue`, `ArrayDeque`, `VecDeque`, un arreglo con índice de lectura |
+| `deque` | cola FIFO (BFS) o pila LIFO (DFS) | `std::deque`/`std::queue`, `ArrayDeque`, `VecDeque`, un arreglo con índice de lectura |
+| `class Solver(Protocol)` | contrato / interfaz | `interface` (Java, C#, TypeScript), `trait` (Rust), clase abstracta pura (C++); allí sí se declara que la clase lo implementa |
+| `match` / `case` | elegir entre opciones | `switch` (C, Java, JS), `match` (Rust) |
 | `set[int]` | conjunto de estados vistos | `HashSet`/`std::unordered_set`/`Set`; o un arreglo de `bool` de tamaño `2^celdas` (32768 para 15) |
 | `X \| None` | valor opcional | `Optional<T>`, `std::optional`, `Option<T>`, `null` |
 | `groupby` | agrupar celdas por fila | dos bucles anidados: fila `i` de 0 a `rows`, columna `j` de 0 a `i` |
@@ -158,13 +180,15 @@ Orden recomendado para portar (cada paso se puede probar solo):
 1. `TriangleGeometry`: comprobar que `coord_to_index` e `index_to_coord` son inversas y que hay 18 líneas.
 2. `aplicar_salto` y `RulesN`: comprobar que hay 36 saltos y que, sin la ficha 0, `valid_moves` da `(3,1,0)` y `(5,2,0)`.
 3. `BoardN`: dibujar el tablero.
-4. `BFSSolver`: desde el hueco 0, la solución debe tener 13 saltos.
+4. `BFSSolver` y `DFSSolver`: desde el hueco 0, la solución debe tener 13 saltos y dejar 1 ficha.
 5. `Game`.
 
 ## 9. Ideas para practicar
 
 - Atrapar más casos de entrada, o aceptar una letra para salir.
 - Dejar que el usuario juegue a mano, validando cada salto con `valid_moves`.
-- Implementar un solver DFS/backtracking y comparar su velocidad con el BFS.
+- Contar cuántos estados explora cada solver y medirlos con `time.perf_counter()`.
+- Escribir el DFS de forma recursiva (backtracking) en lugar de con una pila.
+- Barajar los saltos en el DFS (con un `random.Random` inyectado) para obtener soluciones distintas en cada partida.
 - Contar **todas** las soluciones, o encontrar los finales donde la última ficha queda en la misma celda del hueco inicial.
 - Probar con `rows=5` (21 celdas) y otros tamaños.

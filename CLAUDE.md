@@ -14,7 +14,7 @@ This project also doubles as an OOP study exercise: `main.py` was rewritten from
 python main.py
 ```
 
-`main.py` runs an interactive game. `__main__` is the composition root: it builds `TriangleGeometry(rows=4)`, `BoardN`, `RulesN` and `BFSSolver`, injects them into `Game(board, solver)` and calls `run()`.
+`main.py` runs an interactive game. `__main__` is the composition root: it builds `TriangleGeometry(rows=4)`, `BoardN` and `RulesN`, asks which algorithm to use (`[1] BFS`, `[2] DFS`; any other input falls back to DFS), builds that solver into `s: Solver` with `match`, injects them into `Game(board, solver)` and calls `run()`.
 
 `run()` behaves like this:
 - It prints the full board and asks for a position in `[1-15]`. `0`, Ctrl+D and Ctrl+C exit with `Hasta Luego`.
@@ -28,13 +28,13 @@ There are no runtime dependencies (stdlib only: `itertools`, `collections`) and 
 - `~/.local/share/nvim/mason/bin/basedpyright main.py`
 - `~/.local/share/nvim/mason/bin/ruff check main.py`
 
-To check behavior without typing, pipe input: `printf '0\n' | python main.py` (exit), `printf 'x\n99\n3\n' | python main.py` (invalid, out of range, then solve). You can also import the classes from `python -c`; importing `main` does not start the game.
+To check behavior without typing, pipe input; the first line is the solver choice: `printf '1\n0\n' | python main.py` (BFS, then exit), `printf '2\nx\n99\n3\n' | python main.py` (DFS; invalid, out of range, then solve). You can also import the classes from `python -c`; importing `main` does not start the game.
 
 ## Architecture
 
 ### Components
 
-- **`type Salto = tuple[int, int, int]`** (module-level PEP 695 alias, `(origen, medio, destino)`). It must stay at module scope: basedpyright rejects a `type` statement inside a function. Used by `aplicar_salto`, `BoardN.apply_move`, `RulesN.valid_moves`, `BFSSolver.solve` and `Game.run`. Don't reuse it for tuples that merely have the same shape: `print_board`'s `(fila, col, pos)` cells are annotated as `Generator[tuple[int, int, int], None, None]`, not as `Salto`.
+- **`type Salto = tuple[int, int, int]`** (module-level PEP 695 alias, `(origen, medio, destino)`). It must stay at module scope: basedpyright rejects a `type` statement inside a function. Used by `aplicar_salto`, `BoardN.apply_move`, `RulesN.valid_moves`, `Solver.solve` (and both implementations) and `Game.run`. Don't reuse it for tuples that merely have the same shape: `print_board`'s `(fila, col, pos)` cells are annotated as `Generator[tuple[int, int, int], None, None]`, not as `Salto`.
 - **`aplicar_salto(pegs, salto) -> int`** (module-level pure function): returns the state after the jump `(origen, medio, destino)` (clear origen and medio, set destino). It never mutates anything, because `int` is immutable. It is the **only** place with jump bit logic. It is deliberately a free function, not a method, because it uses no object state.
 - **TriangleGeometry**: pure triangle geometry, independent of any board/game state.
   - Given `rows`, computes `total_cells` and `subtriangles_no`.
@@ -52,11 +52,13 @@ To check behavior without typing, pipe input: `printf '0\n' | python main.py` (e
   - 36 jumps for 15 cells, identical to the legacy `Rules(5)`.
   - `moves_from(origen)` returns that tuple, or `()` when the origin has no jumps.
   - `valid_moves(pegs) -> list[Salto]` iterates `self.moves_from(origen)` directly and returns the legal `(origen, medio, destino)` jumps: origin and middle occupied, destination empty. It is verified: with peg 0 removed it gives `[(3, 1, 0), (5, 2, 0)]`, and on a full board it gives `[]`.
+- **Solver** (`typing.Protocol`): the contract `solve(self, pegs: int) -> list[Salto] | None`, body `...`. The solvers don't inherit from it; basedpyright checks them structurally. `Game` and `__main__`'s `s` are typed `Solver`, so either implementation can be injected (polymorphism).
+- **DFSSolver**: identical to `BFSSolver` except it takes from the other end: `stack.pop()` (LIFO, most recent) instead of `queue.popleft()`. It still uses a `deque` and `visited`. It solves all 15 holes in ~19 ms vs ~140 ms for BFS, and usually finds a different 13-jump solution.
 - **BFSSolver**: receives only `RulesN`. It works on plain `int` states (immutable and hashable), not on a `BoardN`. Its only job is searching: legality comes from `rules.valid_moves` and the next state from `aplicar_salto`.
   - `solve(pegs) -> list[Salto] | None`: a `queue: deque[tuple[int, list[Salto]]]` of `(estado, camino)` pairs, `visited = {pegs}`, and `estado.bit_count() == 1` as the goal (returns `camino`). For each `salto` in `valid_moves(estado)`, it computes `nuevo = aplicar_salto(estado, salto)`; if unseen, it adds it to `visited` and enqueues `(nuevo, camino + [salto])`. `camino + [salto]` builds a new list on purpose, because sibling states share the parent's `camino`, so `.append` would mix their paths. It returns `None` when the queue empties. It doesn't print anything: the caller reports "no solution".
   - It explores about 3000 states for the "peg 0 removed" board and returns 13 jumps.
-  - Every jump removes exactly one peg, so every solution from 14 pegs has exactly 13 jumps. BFS's "shortest path" therefore gains nothing here, and DFS/backtracking would likely be faster (a later comparison).
-- **Game**: user interaction. Receives a `BoardN` and a `BFSSolver` (both injected).
+  - Every jump removes exactly one peg, so every solution from 14 pegs has exactly 13 jumps. BFS's "shortest path" therefore gains nothing here; `DFSSolver` is the faster alternative.
+- **Game**: user interaction during the game (`__main__` only asks for the algorithm). Receives a `BoardN` and a `Solver` (both injected) and doesn't know which algorithm it got.
   - `ask_initial_position() -> int | None` returns the position 0-indexed, or `None` when the user types `0` to exit. The `0` check comes before the range check. `EOFError`/`KeyboardInterrupt` also return `None`. Invalid input is reported with print + `continue`, and the method returns inside `try`.
   - `run()` uses early returns (`if pos is None: return`, `if saltos is None: return`), so the type is narrowed and the replay loop isn't nested. It numbers steps with `enumerate(saltos, start=1)`, and adds 1 to every index it shows.
 
@@ -69,8 +71,7 @@ Design intent:
 
 ### Next steps (agreed plan, the user writes the code)
 
-1. **DFS/backtracking solver** (stack version: same `solve()` with `pop()` instead of `popleft()`; then a recursive version). Compare with BFS by states explored and `time.perf_counter()`.
-2. **`Solver` contract** (`typing.Protocol` or `abc.ABC`) with `solve(pegs) -> list[Salto] | None`; `Game` takes `solver: Solver`, and `__main__` picks which one to inject (polymorphism). This is what "rename `BFSSolver` → `Solver`" meant.
+1. ~~Stack DFS solver~~ and ~~`Solver` Protocol + choice in `__main__`~~: **done (2026-11-30)**. Still open from this step: a recursive DFS (backtracking) version, and measuring states explored per solver with `time.perf_counter()`. Optional: `BFSSolver` and `DFSSolver` duplicate the same body; factoring that out is a possible later exercise.
 3. **Different solutions per game:** the user wants to play the same starting hole several times and see different solutions.
    - First, a DFS that shuffles `valid_moves` with an injected `random.Random`, so a seed makes runs reproducible.
    - Then add "jugar otra vez" in `Game`. `BoardN` has no reset method yet; deciding where that responsibility lives is part of the exercise.

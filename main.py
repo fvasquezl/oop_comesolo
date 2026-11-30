@@ -18,9 +18,11 @@ Organizacion del codigo (de lo mas basico a lo mas alto)
 3. ``BoardN``: el estado de UNA partida (que celdas tienen ficha) y su dibujo.
 4. ``RulesN``: que saltos existen en el triangulo y cuales son legales en un
    estado dado.
-5. ``BFSSolver``: busca una secuencia de saltos que deje una sola ficha.
+5. ``Solver`` (contrato) y sus implementaciones ``BFSSolver`` / ``DFSSolver``:
+   buscan una secuencia de saltos que deje una sola ficha.
 6. ``Game``: interaccion con el usuario (pedir datos, mostrar resultados).
-7. ``__main__``: construye todas las piezas y las conecta (raiz de composicion).
+7. ``__main__``: construye todas las piezas, elige el solver y las conecta
+   (raiz de composicion).
 
 Cada clase recibe en su constructor los objetos que necesita (inyeccion de
 dependencias) en lugar de crearlos ella misma. Asi cada pieza se puede
@@ -73,7 +75,7 @@ La fila ``i`` tiene ``i + 1`` celdas. Internamente todo es 0-based; solo lo
 que se le muestra al usuario se convierte a 1-based (de 1 a 15).
 """
 
-# deque: cola con insercion/extraccion O(1) en ambos extremos (para el BFS).
+# deque: insercion/extraccion O(1) en ambos extremos (cola del BFS, pila del DFS).
 from collections import deque
 
 # Generator: solo se usa para anotar el tipo de una expresion generadora.
@@ -81,6 +83,7 @@ from collections.abc import Generator
 
 # groupby: agrupa elementos consecutivos con la misma clave (para las filas).
 from itertools import groupby
+from typing import Protocol
 
 # Un salto es la terna (origen, medio, destino), cada una un indice plano:
 #   origen  -> celda donde esta la ficha que se mueve
@@ -98,7 +101,7 @@ def aplicar_salto(pegs: int, salto: Salto) -> int:
     Es una funcion pura: no modifica nada, solo calcula y devuelve un entero
     nuevo (los ``int`` de Python son inmutables). Es el UNICO lugar del
     programa que sabe como cambian los bits al saltar; tanto el tablero
-    (``BoardN``) como el solver (``BFSSolver``) la reutilizan.
+    (``BoardN``) como los solvers (``BFSSolver``, ``DFSSolver``) la reutilizan.
 
     No verifica que el salto sea legal: eso es trabajo de
     ``RulesN.valid_moves``.
@@ -378,6 +381,72 @@ class RulesN:
         return res
 
 
+class Solver(Protocol):
+    """Contrato que debe cumplir cualquier solver (``BFSSolver``, ``DFSSolver``...).
+
+    Un ``Protocol`` no tiene codigo: solo describe una "forma". Cualquier
+    clase que tenga un metodo ``solve(pegs) -> list[Salto] | None`` cuenta
+    como ``Solver``, aunque no herede de esta clase ni la mencione
+    (tipado estructural o *duck typing*: "si camina como pato, es pato").
+
+    Gracias a esto ``Game`` recibe ``solver: Solver`` y llama
+    ``self.solver.solve(...)`` sin saber que algoritmo hay detras
+    (polimorfismo). Quien decide cual usar es ``__main__``.
+
+    Al portar: equivale a una ``interface`` en Java/C#/TypeScript o a un
+    ``trait`` en Rust (alla si hay que declarar que la clase la implementa).
+    """
+
+    def solve(self, pegs: int) -> list[Salto] | None: ...
+
+
+class DFSSolver:
+    """Busca una secuencia de saltos que deje una sola ficha.
+
+    Usa busqueda en profundidad (DFS, *Depth-First Search*): sigue un
+    camino hasta el fondo y, si no lleva a la meta, retrocede al ultimo
+    punto donde quedaba otra opcion. Usa una pila LIFO.
+
+    El codigo es el mismo que ``BFSSolver``; la unica diferencia es de que
+    extremo se saca el siguiente estado: ``pop()`` (el mas reciente) en
+    lugar de ``popleft()`` (el mas antiguo).
+
+    Como toda solucion tiene 13 saltos, ir directo al fondo llega antes:
+    en el tablero de 15 celdas explora decenas o cientos de estados contra
+    miles del BFS (unas 7 veces mas rapido para los 15 huecos iniciales).
+    La solucion que encuentra suele ser distinta a la del BFS.
+    """
+
+    def __init__(self, rules: RulesN):
+        self.rules: RulesN = rules
+
+    def solve(self, pegs: int) -> list[Salto] | None:
+        """Devuelve la lista de saltos para pasar de ``pegs`` a 1 ficha, o None.
+
+        Mismo algoritmo que ``BFSSolver.solve`` cambiando la cola por una
+        pila: el ultimo estado agregado es el primero que se explora, asi
+        que siempre se continua desde el estado mas profundo.
+        """
+
+        visited: set[int] = {pegs}
+        # Cada elemento de la pila: (estado, saltos hechos para llegar a el).
+        # Se usa deque por simetria con BFS; una list normal tambien sirve.
+        stack: deque[tuple[int, list[Salto]]] = deque([(pegs, [])])
+
+        while stack:
+            estado, camino = stack.pop()  # LIFO: sale el mas reciente
+            if estado.bit_count() == 1:
+                return camino
+
+            for salto in self.rules.valid_moves(pegs=estado):
+                nuevo = aplicar_salto(pegs=estado, salto=salto)
+                if nuevo not in visited:
+                    visited.add(nuevo)
+                    stack.append((nuevo, camino + [salto]))
+
+        return None
+
+
 class BFSSolver:
     """Busca una secuencia de saltos que deje una sola ficha.
 
@@ -441,13 +510,15 @@ class BFSSolver:
 class Game:
     """Interaccion con el usuario: pide datos y muestra resultados.
 
-    Es la unica clase que usa ``input()``. Recibe el tablero y el solver
-    ya construidos (inyeccion de dependencias) y solo los coordina.
+    Es la unica clase que usa ``input()`` durante la partida (``__main__``
+    solo pregunta que algoritmo usar). Recibe el tablero y el solver ya
+    construidos (inyeccion de dependencias) y solo los coordina; como el
+    solver es de tipo ``Solver``, no sabe si es BFS o DFS.
     """
 
-    def __init__(self, board: BoardN, solver: BFSSolver) -> None:
+    def __init__(self, board: BoardN, solver: Solver) -> None:
         self.board: BoardN = board
-        self.solver: BFSSolver = solver
+        self.solver: Solver = solver
 
     def ask_initial_position(self) -> int | None:
         """Pide la celda a vaciar (1-based) y la devuelve 0-based.
@@ -524,7 +595,7 @@ class Game:
             )
             self.board.print_board()
 
-        print(f"Quedan {self.board.count()} ficha(s)")
+        print(f"\nQueda(n) {self.board.count()} ficha(s)")
 
 
 # Este bloque solo se ejecuta al correr `python main.py`, no al importar el
@@ -536,7 +607,20 @@ if __name__ == "__main__":
     t: TriangleGeometry = TriangleGeometry(rows=rows)
     b: BoardN = BoardN(geometry=t)
     r: RulesN = RulesN(geometry=t)
-    s: BFSSolver = BFSSolver(rules=r)
+    # Solo se declara el tipo, sin valor: `s` puede guardar cualquier
+    # objeto que cumpla el contrato `Solver`. El `match` decide cual.
+    s: Solver
+    print("Algoritmo a utilizar")
+    print("[1] BFS")
+    print("[2] DFS")
+    res = input("Elige una opción: ").strip()
+    match res:
+        case "1":
+            s = BFSSolver(rules=r)  # por niveles (cola FIFO)
+        case "2":
+            s = DFSSolver(rules=r)  # por ramas (pila LIFO)
+        case _:
+            s = DFSSolver(rules=r)  # cualquier otra entrada: DFS por defecto
 
     game: Game = Game(board=b, solver=s)
 
